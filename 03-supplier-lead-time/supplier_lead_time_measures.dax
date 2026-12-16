@@ -1,0 +1,162 @@
+// =====================================================================
+// Supplier lead time: 100% on time, and half the deliveries never came.
+// Data: DCPractice (SYNTHETIC). Measures for Power BI.
+// Tables: PurchaseOrders, Suppliers, DimDate.
+// Relationships:
+//   DimDate[date]          -> PurchaseOrders[received_date]  ACTIVE   (the usual "booked in" view)
+//   DimDate[date]          -> PurchaseOrders[due_date]       inactive (used with USERELATIONSHIP)
+//   Suppliers[supplier_id] -> PurchaseOrders[supplier_id]    active
+// This is a separate .pbix from part 1, where PurchaseOrders has no date relationship.
+// STATUS: expected results come from supplier_lead_time.sql (SQL Server 2022). Not yet run in Power BI.
+// =====================================================================
+
+
+// ---------- As-at date ----------
+// The last day in the data. Orders still open on this day are not received yet.
+// EXPECT: 29 Nov 2026.
+As At Date =
+CALCULATE ( MAX ( PurchaseOrders[order_date] ), REMOVEFILTERS () )
+
+
+// ---------- 1. The USUAL measures: by the date the delivery was received ----------
+// EXPECT (supplier 13, week of 16 Nov): 5.
+Orders Received =
+CALCULATE (
+    COUNTROWS ( PurchaseOrders ),
+    NOT ISBLANK ( PurchaseOrders[received_date] )
+)
+
+// Watch out: in DAX a BLANK received_date <= due_date is TRUE (blank counts as the
+// earliest date). Without the ISBLANK test an order that never arrived counts as on time.
+// EXPECT (supplier 13, week of 16 Nov): 5.
+On Time by Received =
+COUNTROWS (
+    FILTER (
+        PurchaseOrders,
+        NOT ISBLANK ( PurchaseOrders[received_date] )
+            && PurchaseOrders[received_date] <= PurchaseOrders[due_date]
+    )
+)
+
+// EXPECT: supplier 13, week of 16 Nov = 100.0%.  Supplier 13, 1 to 28 Nov = 92.3%.
+//         Whole DC, 1 to 28 Nov = 96.2%.
+On Time % (usual) =
+DIVIDE ( [On Time by Received], [Orders Received] )
+
+// Average days from order to receipt, over orders received in the period.
+// EXPECT: supplier 13, 1 to 28 Nov = 4.4 days (promised 4).
+Avg Lead Time (usual) =
+AVERAGEX (
+    FILTER ( PurchaseOrders, NOT ISBLANK ( PurchaseOrders[received_date] ) ),
+    INT ( PurchaseOrders[received_date] - PurchaseOrders[order_date] )
+)
+
+
+// ---------- 2. The FIX: by the date the delivery was DUE ----------
+// USERELATIONSHIP switches the date filter to due_date for this calculation only.
+// Orders due on the as-at day itself are left out: they are not late yet.
+// EXPECT (supplier 13, week of 16 Nov): 10.
+Orders Due =
+VAR AsAt = [As At Date]
+RETURN
+    CALCULATE (
+        COUNTROWS ( PurchaseOrders ),
+        USERELATIONSHIP ( DimDate[date], PurchaseOrders[due_date] ),
+        PurchaseOrders[due_date] < AsAt
+    )
+
+// EXPECT (supplier 13, week of 16 Nov): 5.
+On Time by Due =
+VAR AsAt = [As At Date]
+RETURN
+    CALCULATE (
+        [On Time by Received],
+        USERELATIONSHIP ( DimDate[date], PurchaseOrders[due_date] ),
+        PurchaseOrders[due_date] < AsAt
+    )
+
+// EXPECT (supplier 13, week of 16 Nov): 4.  Whole DC, no date filter: 16.
+Not Arrived =
+VAR AsAt = [As At Date]
+RETURN
+    CALCULATE (
+        COUNTROWS ( PurchaseOrders ),
+        USERELATIONSHIP ( DimDate[date], PurchaseOrders[due_date] ),
+        ISBLANK ( PurchaseOrders[received_date] ),
+        PurchaseOrders[due_date] < AsAt
+    )
+
+// EXPECT: supplier 13, week of 16 Nov = 50.0%.  Supplier 13, 1 to 28 Nov = 63.2%.
+//         Supplier 3, 1 to 28 Nov = 68.8%.  Whole DC, 1 to 28 Nov = 93.4%.
+On Time % (by due) =
+DIVIDE ( [On Time by Due], [Orders Due] )
+
+// Lead time for orders due in the period. A still-open order counts its days so far
+// (order date to as-at date), so this is a minimum.
+// EXPECT: supplier 13, 1 to 28 Nov = 5.9 days.  Supplier 3 = 6.4 days.
+Avg Lead Time So Far (by due) =
+VAR AsAt = [As At Date]
+RETURN
+    CALCULATE (
+        AVERAGEX (
+            PurchaseOrders,
+            INT ( COALESCE ( PurchaseOrders[received_date], AsAt ) - PurchaseOrders[order_date] )
+        ),
+        USERELATIONSHIP ( DimDate[date], PurchaseOrders[due_date] )
+    )
+
+
+// =====================================================================
+// CHECK QUERIES: paste into DAX query view and compare.
+// =====================================================================
+
+// Query 1. Supplier 13, week by week, both ways.
+// EXPECT: 12 rows. Last three:
+//   09 Nov | 7 | 1.000 | 7 | 1.000 | 0
+//   16 Nov | 5 | 1.000 | 10 | 0.500 | 4
+//   23 Nov | 1 | 0.000 | 8 | 0.000 | 8
+EVALUATE
+CALCULATETABLE (
+    SUMMARIZECOLUMNS (
+        DimDate[week_start],
+        "Received", [Orders Received],
+        "On time % usual", ROUND ( [On Time % (usual)], 3 ),
+        "Due", [Orders Due],
+        "On time % by due", ROUND ( [On Time % (by due)], 3 ),
+        "Not arrived", [Not Arrived]
+    ),
+    Suppliers[supplier_id] = 13
+)
+ORDER BY DimDate[week_start]
+
+// Query 2. November (1 to 28 Nov) by supplier, both ways.
+// EXPECT (rows for 3 and 13; the other 18 suppliers show the same % both ways):
+//   3  | 0.917 | 0.688 | 4  | 4.8 | 6.4
+//   13 | 0.923 | 0.632 | 12 | 4.4 | 5.9
+EVALUATE
+CALCULATETABLE (
+    SUMMARIZECOLUMNS (
+        Suppliers[supplier_id],
+        "On time % usual", ROUND ( [On Time % (usual)], 3 ),
+        "On time % by due", ROUND ( [On Time % (by due)], 3 ),
+        "Not arrived", [Not Arrived],
+        "Lead time usual", ROUND ( [Avg Lead Time (usual)], 1 ),
+        "Lead time so far", ROUND ( [Avg Lead Time So Far (by due)], 1 )
+    ),
+    DATESBETWEEN ( DimDate[date], DATE ( 2026, 11, 1 ), DATE ( 2026, 11, 28 ) )
+)
+ORDER BY Suppliers[supplier_id]
+
+// Query 3. Whole DC, November.
+// EXPECT: 526 | 0.962 | 542 | 0.934 | 16
+EVALUATE
+CALCULATETABLE (
+    ROW (
+        "Received", [Orders Received],
+        "On time % usual", ROUND ( [On Time % (usual)], 3 ),
+        "Due", [Orders Due],
+        "On time % by due", ROUND ( [On Time % (by due)], 3 ),
+        "Not arrived", [Not Arrived]
+    ),
+    DATESBETWEEN ( DimDate[date], DATE ( 2026, 11, 1 ), DATE ( 2026, 11, 28 ) )
+)

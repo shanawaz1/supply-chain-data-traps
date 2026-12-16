@@ -1,0 +1,177 @@
+// =====================================================================
+// Stock cover: the DC has a week of stock, so why are stores short?
+// Data: DCPractice (SYNTHETIC). Measures for Power BI.
+// Tables: DailyMovements, Products, Suppliers, PurchaseOrders, DimDate.
+// Relationships (all single direction, one to many):
+//   DimDate[date]          -> DailyMovements[movement_date]   (active)
+//   Products[product_id]   -> DailyMovements[product_id]      (active)
+//   Products[product_id]   -> PurchaseOrders[product_id]      (active)
+//   Suppliers[supplier_id] -> Products[supplier_id]           (active)
+//   PurchaseOrders has NO relationship to DimDate: a date slicer must not hide open orders.
+// Calculated column on Products (so a product row knows its supplier's lead time):
+//   lead_time_days = RELATED ( Suppliers[lead_time_days] )
+// Set DailyMovements[closing_stock] to "Don't summarize".
+// STATUS: expected results come from stock_cover.sql (SQL Server 2022). Not yet run in Power BI.
+// =====================================================================
+
+
+// ---------- 1. The trap inside the trap: adding up a stock level ----------
+// closing_stock is a snapshot. Drag it onto a card and Power BI adds every day.
+// EXPECT: card, no filters = 3,084,103.  Week of 23 to 29 Nov = 253,603.
+// The DC held 39,752 cases on 29 Nov.
+Stock Summed (wrong) =
+SUM ( DailyMovements[closing_stock] )
+
+
+// ---------- 2. Stock on hand at the snapshot date ----------
+// Snapshot Date = the last day that has movements in the current date filter.
+// REMOVEFILTERS ( Products ) keeps the same date for every product, so a product
+// with no rows that day cannot pick an earlier date.
+// EXPECT: no filters = 29 Nov 2026.
+Snapshot Date =
+CALCULATE ( MAX ( DailyMovements[movement_date] ), REMOVEFILTERS ( Products ) )
+
+// EXPECT: no filters = 39,752.  P0100 = 0.
+Stock on Hand =
+VAR SnapDate = [Snapshot Date]
+RETURN
+    CALCULATE ( SUM ( DailyMovements[closing_stock] ), DimDate[date] = SnapDate )
+
+
+// ---------- 3. Average daily demand, last 28 days ----------
+// Demand = what stores ORDERED, not what the DC shipped. An empty line ships 0,
+// which would make its demand look like 0 and its cover look fine.
+// EXPECT: no filters = 5,700.6.  P0100 = 90.5.
+Avg Daily Demand 28d =
+VAR SnapDate = [Snapshot Date]
+RETURN
+    DIVIDE (
+        CALCULATE (
+            SUM ( DailyMovements[cases_ordered_by_stores] ),
+            DATESINPERIOD ( DimDate[date], SnapDate, -28, DAY )
+        ),
+        28
+    )
+
+
+// ---------- 4. The USUAL headline: one cover number ----------
+// Correct maths, wrong question. At DC level it divides total stock by total demand,
+// so 4 overstocked seasonal lines (28+ days) offset 11 empty lines.
+// EXPECT: no filters = 6.97 (shows as 7.0).  Frozen = 2.6.  Seasonal = 22.0.
+Cover Days =
+DIVIDE ( [Stock on Hand], [Avg Daily Demand 28d] )
+
+
+// ---------- 5. The FIX: judge every line against its next delivery ----------
+// Next Due Date = earliest purchase order not received by the snapshot date.
+// EXPECT: P0100 = 20 Nov 2026 (9 days overdue).  P0058 = (Blank), no open order.
+Next Due Date =
+VAR SnapDate = [Snapshot Date]
+RETURN
+    CALCULATE (
+        MIN ( PurchaseOrders[due_date] ),
+        ISBLANK ( PurchaseOrders[received_date] )
+            || PurchaseOrders[received_date] > SnapDate
+    )
+
+// One status per product. Same order of tests as step 5 in the SQL.
+// Use it in a table with Products[product_code] on rows.
+// EXPECT: P0100 Empty.  P0010 Delivery overdue.  P0058 No order, runs out first.
+Stock Status =
+VAR SnapDate = [Snapshot Date]
+VAR Stock    = [Stock on Hand]
+VAR Cover    = [Cover Days]
+VAR NextDue  = [Next Due Date]
+VAR LeadTime = SELECTEDVALUE ( Products[lead_time_days] )
+RETURN
+    SWITCH (
+        TRUE (),
+        ISBLANK ( Stock ), BLANK (),
+        Stock = 0, "Empty",
+        NOT ISBLANK ( NextDue ) && NextDue < SnapDate, "Delivery overdue",
+        ISBLANK ( NextDue ) && Cover < LeadTime, "No order, runs out first",
+        NOT ISBLANK ( NextDue ) && Cover < INT ( NextDue - SnapDate ), "Runs out before delivery",
+        "OK"
+    )
+
+// Count products whose status is not OK. ISBLANK guard: in DAX, BLANK() <> "OK" is TRUE.
+// EXPECT: no filters = 15.  Frozen = 10.  Seasonal = 0.
+Lines at Risk =
+COUNTROWS (
+    FILTER (
+        VALUES ( Products[product_id] ),
+        VAR S = [Stock Status]
+        RETURN NOT ISBLANK ( S ) && S <> "OK"
+    )
+)
+
+// EXPECT: no filters = 11.
+Lines Empty =
+COUNTROWS ( FILTER ( VALUES ( Products[product_id] ), [Stock on Hand] = 0 ) )
+
+// Store demand that sits on at-risk lines, in cases per day.
+// EXPECT: no filters = 363.0 (6.4% of 5,700.6).
+Demand at Risk per Day =
+SUMX (
+    FILTER (
+        VALUES ( Products[product_id] ),
+        VAR S = [Stock Status]
+        RETURN NOT ISBLANK ( S ) && S <> "OK"
+    ),
+    [Avg Daily Demand 28d]
+)
+
+// Value of stock on lines with 28 days of cover or more (synthetic cost price).
+// EXPECT: no filters = 48,286.55 on 4 lines, all Seasonal.
+Overstock Value =
+SUMX (
+    FILTER ( VALUES ( Products[product_id] ), [Cover Days] >= 28 ),
+    [Stock on Hand] * CALCULATE ( MAX ( Products[case_cost] ) )
+)
+
+
+// =====================================================================
+// CHECK QUERIES: paste into DAX query view and compare with the EXPECT values.
+// =====================================================================
+
+// Query 1. The headline numbers.
+// EXPECT: 29/11/2026 | 39752 | 3084103 | 5700.6 | 6.97 | 11 | 15 | 363.0 | 48286.55
+EVALUATE
+ROW (
+    "Snapshot", [Snapshot Date],
+    "Stock on hand", [Stock on Hand],
+    "Stock summed (wrong)", [Stock Summed (wrong)],
+    "Daily demand", ROUND ( [Avg Daily Demand 28d], 1 ),
+    "DC cover days", ROUND ( [Cover Days], 2 ),
+    "Lines empty", [Lines Empty],
+    "Lines at risk", [Lines at Risk],
+    "Demand at risk", ROUND ( [Demand at Risk per Day], 1 ),
+    "Overstock value", [Overstock Value]
+)
+
+// Query 2. Cover and risk by category.
+// EXPECT: Ambient 7.5 / 5 | Chilled 5.2 / 0 | Frozen 2.6 / 10 | Household 10.1 / 0 | Seasonal 22.0 / 0
+EVALUATE
+SUMMARIZECOLUMNS (
+    Products[category],
+    "Cover days", ROUND ( [Cover Days], 1 ),
+    "Lines at risk", [Lines at Risk]
+)
+ORDER BY Products[category]
+
+// Query 3. The at-risk list.
+// EXPECT: 15 rows, P0100 first (Empty, demand 90.5), P0095 last (Delivery overdue, cover 7.0).
+EVALUATE
+FILTER (
+    SUMMARIZECOLUMNS (
+        Products[product_code],
+        Products[supplier_id],
+        "Stock", [Stock on Hand],
+        "Demand per day", ROUND ( [Avg Daily Demand 28d], 1 ),
+        "Cover", ROUND ( [Cover Days], 1 ),
+        "Next due", [Next Due Date],
+        "Status", [Stock Status]
+    ),
+    [Status] <> "OK"
+)
+ORDER BY [Stock], [Demand per day] DESC
