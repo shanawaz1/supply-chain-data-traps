@@ -6,7 +6,7 @@
 
 > **Synthetic data.** Every number here comes from a database generated for practice. None of it describes a real retailer, supplier, product or warehouse, and none of it comes from any employer.
 
-> **Checked:** every SQL result below comes from SQL Server 2022. The DAX measures have not been run in Power BI yet; their expected results come from the SQL.
+> **Checked:** every SQL result below was confirmed on SQL Server 2022, and DAX check query 1 matches it in Power BI Desktop (24 Dec 2026).
 
 ![The DC had 7 days of stock. 11 product lines had none.](images/stock_cover_hook.png)
 

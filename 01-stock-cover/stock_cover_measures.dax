@@ -11,7 +11,7 @@
 // Calculated column on Products (so a product row knows its supplier's lead time):
 //   lead_time_days = RELATED ( Suppliers[lead_time_days] )
 // Set DailyMovements[closing_stock] to "Don't summarize".
-// STATUS: expected results come from stock_cover.sql (SQL Server 2022). Not yet run in Power BI.
+// STATUS: check query 1 matches stock_cover.sql in Power BI Desktop (24 Dec 2026). Queries 2 and 3 not yet run.
 // =====================================================================
 
 
