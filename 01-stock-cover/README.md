@@ -65,6 +65,8 @@ There is a second trap underneath. `closing_stock` is a level, a snapshot at the
 | 8 | Proof stores are short, 23 to 29 Nov | At-risk lines: 902 of 2,461 cases shipped (36.7%); others 99.9% |
 | 9 | Overstock | 4 seasonal lines, 2,050 cases, £48,286.55 |
 
+[`stock_cover_pages.pdf`](stock_cover_pages.pdf) is the two Power BI report pages (1080 x 1080).
+
 [`stock_cover_measures.dax`](stock_cover_measures.dax) has the wrong summed-stock measure, `Stock on Hand`, `Avg Daily Demand 28d`, `Cover Days`, `Next Due Date`, `Stock Status`, `Lines at Risk`, `Demand at Risk per Day`, `Overstock Value`, and three check queries for DAX query view with expected results.
 
 How the fix works, in one breath: for each line, read its stock on the snapshot day, divide by 28-day store demand, then compare that cover with the date its next order is due; count the lines that run out first.
