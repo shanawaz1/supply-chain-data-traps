@@ -11,7 +11,7 @@
 // Calculated column on Products (so a product row knows its supplier's lead time):
 //   lead_time_days = RELATED ( Suppliers[lead_time_days] )
 // Set DailyMovements[closing_stock] to "Don't summarize".
-// STATUS: check query 1 matches stock_cover.sql in Power BI Desktop (24 Dec 2026). Queries 2 and 3 not yet run.
+// STATUS: all 3 check queries match stock_cover.sql in Power BI Desktop (24 to 25 Dec 2026).
 // =====================================================================
 
 
@@ -128,6 +128,47 @@ SUMX (
     FILTER ( VALUES ( Products[product_id] ), [Cover Days] >= 28 ),
     [Stock on Hand] * CALCULATE ( MAX ( Products[case_cost] ) )
 )
+
+
+// ---------- 6. Chart: lines by cover band (page 1) ----------
+// Step 1: Modeling > New table. A small band table with NO relationships.
+Cover Bands =
+DATATABLE (
+    "Band", STRING, "Band Order", INTEGER, "Lower", DOUBLE, "Upper", DOUBLE,
+    {
+        { "Empty",      1,  0,    0 },
+        { "0.1 to 1.9", 2,  0,    2 },
+        { "2 to 6.9",   3,  2,    7 },
+        { "7 to 13.9",  4,  7,   14 },
+        { "14 to 27.9", 5, 14,   28 },
+        { "28 or more", 6, 28, 9999 }
+    }
+)
+// Step 2: select Cover Bands[Band] > Column tools > Sort by column > Band Order.
+// Step 3: this measure counts the products whose cover falls in the band on the axis.
+// Cover is rounded to 1 decimal place, the same as the SQL, so a line at 1.96 days
+// lands in "2 to 6.9" in both.
+// EXPECT: Empty 11 | 0.1 to 1.9 3 | 2 to 6.9 55 | 7 to 13.9 64 | 14 to 27.9 13 | 28 or more 4
+Lines in Band =
+VAR BandName = SELECTEDVALUE ( 'Cover Bands'[Band] )
+VAR Lo = SELECTEDVALUE ( 'Cover Bands'[Lower] )
+VAR Hi = SELECTEDVALUE ( 'Cover Bands'[Upper] )
+RETURN
+    COUNTROWS (
+        FILTER (
+            VALUES ( Products[product_id] ),
+            VAR Stock = [Stock on Hand]
+            VAR Cover = ROUND ( [Cover Days], 1 )
+            RETURN
+                IF (
+                    BandName = "Empty",
+                    Stock = 0,
+                    Stock > 0 && Cover >= Lo && Cover < Hi
+                )
+        )
+    )
+// Chart: clustered column, X axis Cover Bands[Band], Y axis [Lines in Band].
+// Colour the Empty column red (#C0504D) with Format > Columns > Colors > Show all.
 
 
 // =====================================================================
