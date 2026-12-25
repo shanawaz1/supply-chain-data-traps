@@ -65,7 +65,7 @@ There is a second trap underneath. `closing_stock` is a level, a snapshot at the
 | 8 | Proof stores are short, 23 to 29 Nov | At-risk lines: 902 of 2,461 cases shipped (36.7%); others 99.9% |
 | 9 | Overstock | 4 seasonal lines, 2,050 cases, £48,286.55 |
 
-[`stock_cover_pages.pdf`](stock_cover_pages.pdf) is the two Power BI report pages (1080 x 1080).
+[`stock_cover.pbix`](stock_cover.pbix) is the Power BI file (DailyMovements, Products, Suppliers, PurchaseOrders, DimDate; source `localhost\SQLEXPRESS`; 2 pages). [`stock_cover_pages.pdf`](stock_cover_pages.pdf) is the two pages as a PDF.
 
 [`stock_cover_measures.dax`](stock_cover_measures.dax) has the wrong summed-stock measure, `Stock on Hand`, `Avg Daily Demand 28d`, `Cover Days`, `Next Due Date`, `Stock Status`, `Lines at Risk`, `Demand at Risk per Day`, `Overstock Value`, and three check queries for DAX query view with expected results.
 
