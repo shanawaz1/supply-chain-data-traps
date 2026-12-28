@@ -2,7 +2,7 @@
 
 **Question:** Where do common stock, forecast and supplier reports give a replenishment or supply planning team the wrong answer, and what is the fix?
 **Data:** DCPractice, a synthetic SQL Server database of one regional distribution centre (150 product lines, 20 suppliers, 12 weeks: 7 Sep to 29 Nov 2026).
-**Result so far:** The usual report said the DC had 7.0 days of stock; 11 lines had none. [See stock cover.](01-stock-cover/)
+**Result so far:** The usual report said the DC had 7.0 days of stock; 11 lines had none. [See stock cover.](01-stock-cover/) The forecast was 98.2% right in total; its 20 biggest lines were under every week. [See forecast vs actual.](02-forecast-vs-actual/)
 
 > **Synthetic data.** Every row was generated for practice by [`tools/generate_dcpractice.py`](tools/generate_dcpractice.py). None of it describes a real retailer, supplier, product, store or warehouse, and none of it comes from any employer.
 
@@ -11,7 +11,7 @@
 | Part | Business problem | Finding | Folder |
 |---|---|---|---|
 | 1 | Stock cover | 7.0 days of cover at DC level; 15 of 150 lines empty or at risk | [01-stock-cover](01-stock-cover/) |
-| 2 | Forecast vs actual | Coming soon | |
+| 2 | Forecast vs actual | 98.2% accurate in total; the 20 biggest lines were 7.2% under in all 12 weeks | [02-forecast-vs-actual](02-forecast-vs-actual/) |
 | 3 | Supplier lead time | Coming soon | |
 
 ## Build the database
@@ -39,6 +39,7 @@ To rebuild the script from scratch: `python tools/generate_dcpractice.py` (Pytho
 sql/                     setup script that builds DCPractice
 tools/                   the seeded Python generator behind the setup script
 01-stock-cover/          stock cover vs line-level risk: SQL, DAX, Power BI file, README, images
+02-forecast-vs-actual/   total accuracy vs line-level bias: SQL, DAX, Power BI file, README, images
 ```
 
 Each part has its own README with the question, data, model, queries and measures, result and limitations, and the result you should get from every query.

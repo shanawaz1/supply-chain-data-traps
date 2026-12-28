@@ -1,0 +1,131 @@
+// =====================================================================
+// Forecast vs actual: 98% right in total, wrong where it matters.
+// Data: DCPractice (SYNTHETIC). Measures for Power BI.
+// Tables: Forecasts, DailyMovements, Products, DimDate.
+// Relationships (one to many, single direction):
+//   DimDate[date]        -> DailyMovements[movement_date]  (active)
+//   DimDate[date]        -> Forecasts[week_start]          (active; week_start is a Monday)
+//   Products[product_id] -> DailyMovements[product_id]     (active)
+//   Products[product_id] -> Forecasts[product_id]          (active)
+// Slice by DimDate[week_start], never by a single day: a forecast is for a whole week.
+// Calculated columns on Products:
+//   demand_rank = RANKX ( ALL ( Products ), CALCULATE ( SUM ( DailyMovements[cases_ordered_by_stores] ) ), , DESC, Dense )
+//   size_group  = IF ( Products[demand_rank] <= 20, "Top 20 lines",
+//                     IF ( Products[category] = "Seasonal", "Seasonal", "Other 115" ) )
+// STATUS: check query 1 matches forecast_vs_actual.sql in Power BI Desktop (28 Dec 2026).
+// =====================================================================
+
+
+// ---------- Base measures ----------
+// EXPECT: no filters = 464,914.
+Forecast =
+SUM ( Forecasts[forecast_cases] )
+
+// Actual demand = what stores ORDERED. Not cases_shipped: an empty line ships 0
+// and would make the forecast look too high when the DC was the problem.
+// EXPECT: no filters = 473,646.
+Demand =
+SUM ( DailyMovements[cases_ordered_by_stores] )
+
+
+// ---------- 1. The USUAL measure ----------
+// Totals first, then compare. Overs and unders cancel inside the SUMs.
+// EXPECT: no filters = -1.8%.  Top 20 lines = -7.2%.  Seasonal = +36.0%.
+// As a bias measure by size_group this is exactly what you want. As an accuracy
+// measure at total level it hides every miss.
+Forecast Error % =
+DIVIDE ( [Forecast] - [Demand], [Demand] )
+
+// EXPECT: no filters = 98.2%.
+Accuracy (total level) =
+1 - ABS ( [Forecast Error %] )
+
+
+// ---------- 2. The FIX: miss per line per week, THEN add up ----------
+// SUMX walks every week x product pair in the current filter, takes the miss
+// without its sign, and adds them. ABS has to happen inside the loop.
+// EXPECT: no filters = 53,892.
+Absolute Error =
+SUMX (
+    CROSSJOIN ( VALUES ( DimDate[week_start] ), VALUES ( Products[product_id] ) ),
+    VAR F = [Forecast]
+    VAR D = [Demand]
+    RETURN IF ( NOT ISBLANK ( D ), ABS ( F - D ) )
+)
+
+// Weighted absolute % error: big lines weigh more because they move more cases.
+// EXPECT: no filters = 11.4%.  Top 20 lines = 9.9%.  Seasonal = 36.9%.  Other 115 = 11.0%.
+WAPE % =
+DIVIDE ( [Absolute Error], [Demand] )
+
+// EXPECT: no filters = 88.6%.
+Accuracy (line level) =
+1 - [WAPE %]
+
+
+// ---------- 3. Bias or bad luck? ----------
+// Count the weeks the forecast was below demand. Random error is below about half
+// the time. Bias is below almost every week.
+// EXPECT: Top 20 lines = 12 (of 12).  Seasonal = 0.  Other 115 = 7.  No filters = 11.
+Weeks Under-forecast =
+COUNTROWS (
+    FILTER ( VALUES ( DimDate[week_start] ), [Forecast] < [Demand] )
+)
+
+
+// ---------- 4. A third answer: simple average of line errors (MAPE) ----------
+// Every line-week counts the same, whatever its volume.
+// EXPECT: no filters = 15.9%.
+MAPE % =
+AVERAGEX (
+    FILTER (
+        CROSSJOIN ( VALUES ( DimDate[week_start] ), VALUES ( Products[product_id] ) ),
+        NOT ISBLANK ( [Demand] )
+    ),
+    DIVIDE ( ABS ( [Forecast] - [Demand] ), [Demand] )
+)
+
+
+// =====================================================================
+// CHECK QUERIES: paste into DAX query view and compare.
+// =====================================================================
+
+// Query 1. Headline. Note DimDate has days outside the 12 trading weeks; they add
+// no forecast and no demand, so the totals are the same.
+// EXPECT: 464914 | 473646 | -0.018 | 0.982 | 53892 | 0.114 | 0.886 | 0.159
+EVALUATE
+ROW (
+    "Forecast", [Forecast],
+    "Demand", [Demand],
+    "Error % (total)", ROUND ( [Forecast Error %], 3 ),
+    "Accuracy (total)", ROUND ( [Accuracy (total level)], 3 ),
+    "Absolute error", [Absolute Error],
+    "WAPE", ROUND ( [WAPE %], 3 ),
+    "Accuracy (line)", ROUND ( [Accuracy (line level)], 3 ),
+    "MAPE", ROUND ( [MAPE %], 3 )
+)
+
+// Query 2. Bias by size group.
+// EXPECT: Other 115 0.001 / 0.110 / 7 | Seasonal 0.360 / 0.369 / 0 | Top 20 lines -0.072 / 0.099 / 12
+EVALUATE
+SUMMARIZECOLUMNS (
+    Products[size_group],
+    "Bias", ROUND ( [Forecast Error %], 3 ),
+    "WAPE", ROUND ( [WAPE %], 3 ),
+    "Weeks under", [Weeks Under-forecast]
+)
+ORDER BY Products[size_group]
+
+// Query 3. Week by week for the top 20 lines.
+// EXPECT: 12 rows, every Bias negative, from -0.030 (23 Nov) to -0.106 (12 Oct).
+EVALUATE
+CALCULATETABLE (
+    SUMMARIZECOLUMNS (
+        DimDate[week_start],
+        "Forecast", [Forecast],
+        "Demand", [Demand],
+        "Bias", ROUND ( [Forecast Error %], 3 )
+    ),
+    Products[size_group] = "Top 20 lines"
+)
+ORDER BY DimDate[week_start]
